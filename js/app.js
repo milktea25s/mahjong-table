@@ -1,6 +1,6 @@
 // 画面。状態は「出来事の記録」から毎回作り直し、記録が変わるたびに描き直す。
 import { connect, newRoomId, mode } from "./transport.js";
-import { replay, ranking, rankOf, roundLabel, seatWind, dealerOf, WINDS } from "./game.js";
+import { replay, ranking, rankOf, roundLabel, seatWind, dealerOf, seatsOf, WINDS } from "./game.js";
 import { FU_OPTIONS, isValidHand, settleWin, handName, handValue, valueLabel } from "./scoring.js";
 
 const $app = document.getElementById("app");
@@ -44,7 +44,7 @@ const S = {
   pending: new Map(), // key -> 送った時刻
   form: null, // 和了入力
   drawTenpai: new Set(),
-  home: { names: ["", "", "", ""], mySeat: 0, length: "hanchan", tobi: true },
+  home: { names: ["", "", "", ""], mySeat: 0, players: 4, length: "hanchan", tobi: true },
 };
 const mySeat = () => store.get(`seat:${S.room}`);
 const isAdmin = () => store.get(`admin:${S.room}`) === true;
@@ -61,8 +61,11 @@ function toast(msg) {
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => $toast.classList.remove("show"), 2600);
 }
-const REL = { 1: { name: "下家", pos: "right" }, 2: { name: "対面", pos: "top" }, 3: { name: "上家", pos: "left" } };
-const relOf = (me, seat) => REL[(seat - me + 4) % 4];
+const REL4 = { 1: { name: "下家", pos: "right" }, 2: { name: "対面", pos: "top" }, 3: { name: "上家", pos: "left" } };
+const REL3 = { 1: { name: "下家", pos: "right" }, 2: { name: "上家", pos: "left" } };
+const relOf = (st, me, seat) => (st.players === 3 ? REL3 : REL4)[(seat - me + st.players) % st.players];
+/** 自分以外の席を、下家から順に */
+const othersOf = (st, me) => seatsOf(st).slice(1).map((d) => (me + d) % st.players);
 
 // ---------- 部屋への接続 ----------
 async function openRoom(id) {
@@ -129,7 +132,8 @@ function render() {
   }
   if (!S.game.state) return renderMissing();
   const next = S.events.find((e) => e.type === "next");
-  if (mySeat() === null) return renderSeat();
+  const seat = mySeat();
+  if (!Number.isInteger(seat) || seat < 0 || seat >= S.game.state.players) return renderSeat();
   renderPlay(next);
 }
 
@@ -142,11 +146,17 @@ function renderHome() {
     ${mode() === "local" ? `<div class="mode-note">いまは<b>手元モード</b>です（Firebase 未設定）。同じブラウザのタブどうしでだけ同期します。動作確認用です。</div>` : ""}
     <div class="panel">
       <h2>部屋を作る（管理役）</h2>
-      ${[0, 1, 2, 3].map((i) => `
+      <div class="row">
+        <div class="seg">
+          <button data-act="home-players" data-v="4" class="${h.players === 4 ? "on" : ""}">4人打ち</button>
+          <button data-act="home-players" data-v="3" class="${h.players === 3 ? "on" : ""}">3人打ち</button>
+        </div>
+      </div>
+      ${[...Array(h.players).keys()].map((i) => `
         <div class="field"><label>${WINDS[i]}${i === 0 ? "（起家）" : ""}</label>
         <input type="text" data-name="${i}" maxlength="8" placeholder="${["Aさん", "Bさん", "Cさん", "Dさん"][i]}" value="${esc(h.names[i])}"></div>`).join("")}
       <div class="row"><span class="check">あなたの席</span>
-        <div class="seg">${WINDS.map((w, i) => `<button data-act="home-seat" data-v="${i}" class="${h.mySeat === i ? "on" : ""}">${w}</button>`).join("")}</div>
+        <div class="seg">${WINDS.slice(0, h.players).map((w, i) => `<button data-act="home-seat" data-v="${i}" class="${h.mySeat === i ? "on" : ""}">${w}</button>`).join("")}</div>
       </div>
       <div class="row">
         <div class="seg">
@@ -182,7 +192,7 @@ function renderSeat() {
     <h1>あなたの席は？</h1>
     <p class="sub">部屋 ${esc(S.room)}・${roundLabel(st)}</p>
     <div class="seat-grid">
-      ${[0, 1, 2, 3].map((s) => `<button data-act="pick-seat" data-v="${s}"><b>${esc(st.names[s])}</b>${WINDS[s]}家スタート</button>`).join("")}
+      ${seatsOf(st).map((s) => `<button data-act="pick-seat" data-v="${s}"><b>${esc(st.names[s])}</b>${WINDS[s]}家スタート</button>`).join("")}
     </div>
     <div style="height:16px"></div>
     <button class="btn secondary" data-act="home">ホームへ</button>
@@ -221,9 +231,8 @@ function renderPlay(next) {
 function boardView(st, me) {
   const dealer = dealerOf(st);
   const windTag = (s) => `<span class="wind ${s === dealer ? "dealer" : ""}">${seatWind(st, s)}</span>`;
-  const opps = [1, 2, 3].map((d) => {
-    const s = (me + d) % 4;
-    const rel = relOf(me, s);
+  const opps = othersOf(st, me).map((s) => {
+    const rel = relOf(st, me, s);
     const diff = st.scores[s] - st.scores[me];
     const cls = diff > 0 ? "up" : diff < 0 ? "down" : "even";
     return `
@@ -245,7 +254,7 @@ function boardView(st, me) {
     rankSub = `トップまで ${fmt(st.scores[order[0].seat] - st.scores[me])}`;
   }
   return `
-    <div class="board">
+    <div class="board${st.players === 3 ? " p3" : ""}">
       ${opps}
       <div class="center">
         <div class="pot">供託 ${st.kyotaku}本</div>
@@ -283,12 +292,12 @@ function resultView(st, me) {
 function adminView(st) {
   const g = S.game;
   const names = st.names;
-  const scoreRows = [0, 1, 2, 3].map((s) => `<tr><td><span class="wind ${s === dealerOf(st) ? "dealer" : ""}">${seatWind(st, s)}</span>${esc(names[s])}${st.riichi[s] ? ' <span class="riichi-badge">リーチ</span>' : ""}</td><td class="num">${fmt(st.scores[s])}</td></tr>`).join("");
+  const scoreRows = seatsOf(st).map((s) => `<tr><td><span class="wind ${s === dealerOf(st) ? "dealer" : ""}">${seatWind(st, s)}</span>${esc(names[s])}${st.riichi[s] ? ' <span class="riichi-badge">リーチ</span>' : ""}</td><td class="num">${fmt(st.scores[s])}</td></tr>`).join("");
   const draw = st.ended ? "" : `
     <div class="panel">
       <h2>流局 <small>テンパイの人を選ぶ</small></h2>
       <div class="toggle-grid">
-        ${[0, 1, 2, 3].map((s) => `<button data-act="tenpai" data-v="${s}" class="${S.drawTenpai.has(s) ? "on" : ""}">${esc(names[s])}</button>`).join("")}
+        ${seatsOf(st).map((s) => `<button data-act="tenpai" data-v="${s}" class="${S.drawTenpai.has(s) ? "on" : ""}">${esc(names[s])}</button>`).join("")}
       </div>
       <button class="btn" data-act="draw">流局を確定（テンパイ ${S.drawTenpai.size}人）</button>
       <button class="btn secondary" data-act="abort">途中流局（九種九牌など）</button>
@@ -349,9 +358,8 @@ function renderSheet() {
   const hanBtns = Array.from({ length: 12 }, (_, i) => i + 1)
     .map((h) => `<button data-act="f-han" data-v="${h}" class="${f.yakuman === 0 && f.han === h ? "on" : ""}">${h}<small>${h >= 13 ? "" : h >= 11 ? "三倍満" : h >= 8 ? "倍満" : h >= 6 ? "跳満" : h === 5 ? "満貫" : "飜"}</small></button>`)
     .join("");
-  const losers = [1, 2, 3].map((d) => {
-    const s = (me + d) % 4;
-    return `<button data-act="f-loser" data-v="${s}" class="${f.loser === s ? "on" : ""}">${esc(st.names[s])}<small>${relOf(me, s).name}</small></button>`;
+  const losers = othersOf(st, me).map((s) => {
+    return `<button data-act="f-loser" data-v="${s}" class="${f.loser === s ? "on" : ""}">${esc(st.names[s])}<small>${relOf(st, me, s).name}</small></button>`;
   }).join("");
   const fuBtns = FU_OPTIONS.map((fu) => {
     const ok = f.han !== null && isValidHand({ han: f.han, fu, kind: f.kind });
@@ -362,7 +370,7 @@ function renderSheet() {
   let preview = `<small>飜数を選んでください</small>`;
   if (ready) {
     const v = handValue({ han: f.han ?? 0, fu: f.fu, yakuman: f.yakuman, kind: f.kind, dealer: me === dealer });
-    const delta = settleWin({ winner: me, loser: f.loser, kind: f.kind, han: f.han ?? 0, fu: f.fu, yakuman: f.yakuman, dealerSeat: dealer, honba: st.honba, kyotaku: st.kyotaku });
+    const delta = settleWin({ winner: me, loser: f.loser, kind: f.kind, han: f.han ?? 0, fu: f.fu, yakuman: f.yakuman, dealerSeat: dealer, honba: st.honba, kyotaku: st.kyotaku, players: st.players });
     const extra = [st.honba ? `${st.honba}本場` : "", st.kyotaku ? `供託${st.kyotaku}本` : ""].filter(Boolean).join("・");
     preview = `<small>${esc(handName(f.han ?? 0, f.fu, f.yakuman))} ${esc(valueLabel(v))}</small><b class="num">+${fmt(delta[me])}</b>${extra ? `<small>（${extra}込み）</small>` : ""}`;
   }
@@ -375,7 +383,7 @@ function renderSheet() {
         <button data-act="f-kind" data-v="ron" class="${f.kind === "ron" ? "on" : ""}">ロン</button>
         <button data-act="f-kind" data-v="tsumo" class="${f.kind === "tsumo" ? "on" : ""}">ツモ</button>
       </div>
-      ${f.kind === "ron" ? `<div class="label">放銃した人</div><div class="pick c3">${losers}</div>` : ""}
+      ${f.kind === "ron" ? `<div class="label">放銃した人</div><div class="pick c${st.players - 1}">${losers}</div>` : ""}
       <div class="label">飜数</div>
       <div class="pick c6">${hanBtns}</div>
       <div class="label">役満</div>
@@ -425,16 +433,22 @@ function openShare() {
 const actions = {
   "home-seat": (v) => { S.home.mySeat = +v; renderHome(); },
   "home-len": (v) => { S.home.length = v; renderHome(); },
+  "home-players": (v) => {
+    S.home.players = +v;
+    if (S.home.mySeat >= S.home.players) S.home.mySeat = 0;
+    renderHome();
+  },
   "home-tobi": () => { S.home.tobi = !S.home.tobi; },
   async create() {
-    const names = S.home.names.map((n, i) => n.trim() || ["Aさん", "Bさん", "Cさん", "Dさん"][i]);
+    const p = S.home.players;
+    const names = S.home.names.slice(0, p).map((n, i) => n.trim() || ["Aさん", "Bさん", "Cさん", "Dさん"][i]);
     const id = newRoomId();
     store.set(`admin:${id}`, true);
     store.set(`seat:${id}`, S.home.mySeat);
     location.hash = id;
     await openRoom(id);
     await waitOnline();
-    await send({ type: "start", names, rules: { length: S.home.length, tobi: S.home.tobi, startPoints: 25000 } });
+    await send({ type: "start", names, rules: { players: p, length: S.home.length, tobi: S.home.tobi, startPoints: p === 3 ? 35000 : 25000 } });
     openShare();
   },
   join() {

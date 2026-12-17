@@ -49,11 +49,12 @@ export function handValue({ han, fu, yakuman = 0, kind, dealer }) {
 }
 
 /**
- * 4人分の点数移動を返す（本場・供託込み）。
- * seats: 0..3、dealerSeat: 親の席
+ * 全員分の点数移動を返す（本場・供託込み）。
+ * seats: 0..players-1、dealerSeat: 親の席。
+ * 3麻（players=3）はツモ損: いない北家の分は誰も払わない。
  */
-export function settleWin({ winner, loser, kind, han, fu, yakuman = 0, dealerSeat, honba = 0, kyotaku = 0 }) {
-  const delta = [0, 0, 0, 0];
+export function settleWin({ winner, loser, kind, han, fu, yakuman = 0, dealerSeat, honba = 0, kyotaku = 0, players = 4 }) {
+  const delta = Array(players).fill(0);
   const dealer = winner === dealerSeat;
   const v = handValue({ han, fu, yakuman, kind, dealer });
   if (kind === "ron") {
@@ -61,7 +62,7 @@ export function settleWin({ winner, loser, kind, han, fu, yakuman = 0, dealerSea
     delta[loser] -= pay;
     delta[winner] += pay;
   } else {
-    for (let s = 0; s < 4; s++) {
+    for (let s = 0; s < players; s++) {
       if (s === winner) continue;
       const base = dealer ? v.all : s === dealerSeat ? v.fromDealer : v.fromChild;
       const pay = base + honba * 100;
@@ -73,13 +74,14 @@ export function settleWin({ winner, loser, kind, han, fu, yakuman = 0, dealerSea
   return delta;
 }
 
-/** 流局のノーテン罰符（全体 3,000）。 */
-export function settleDraw(tenpai) {
-  const delta = [0, 0, 0, 0];
+/** 流局のノーテン罰符（4麻は場に 3,000、3麻は場に 2,000）。 */
+export function settleDraw(tenpai, players = 4) {
+  const delta = Array(players).fill(0);
+  const pot = players === 3 ? 2000 : 3000;
   const n = tenpai.length;
-  if (n === 0 || n === 4) return delta;
-  for (let s = 0; s < 4; s++) {
-    delta[s] = tenpai.includes(s) ? 3000 / n : -3000 / (4 - n);
+  if (n === 0 || n === players) return delta;
+  for (let s = 0; s < players; s++) {
+    delta[s] = tenpai.includes(s) ? pot / n : -pot / (players - n);
   }
   return delta;
 }

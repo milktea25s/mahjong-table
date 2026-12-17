@@ -4,16 +4,24 @@ import { isValidHand, settleWin, settleDraw, handName, handValue, valueLabel } f
 export const WINDS = ["東", "南", "西", "北"];
 
 function initialState(start) {
-  const rules = { length: "hanchan", startPoints: 25000, tobi: true, ...(start.rules || {}) };
+  const players = start.rules?.players === 3 ? 3 : 4;
+  const rules = {
+    length: "hanchan",
+    startPoints: players === 3 ? 35000 : 25000,
+    tobi: true,
+    ...(start.rules || {}),
+    players,
+  };
   return {
     rules,
-    names: start.names.slice(0, 4),
-    scores: Array(4).fill(rules.startPoints),
+    players,
+    names: start.names.slice(0, players),
+    scores: Array(players).fill(rules.startPoints),
     roundWind: 0, // 0=東場 1=南場
-    handInRound: 0, // 0..3。親の席と同じ
+    handInRound: 0, // 0..players-1。親の席と同じ
     honba: 0,
     kyotaku: 0,
-    riichi: [false, false, false, false],
+    riichi: Array(players).fill(false),
     hand: 1, // 局の通し番号
     ended: false,
     endReason: null,
@@ -28,7 +36,10 @@ export function roundLabel(st) {
 }
 
 /** 席 seat の自風 */
-export const seatWind = (st, seat) => WINDS[(seat - dealerOf(st) + 4) % 4];
+export const seatWind = (st, seat) => WINDS[(seat - dealerOf(st) + st.players) % st.players];
+
+/** 席の一覧 [0, 1, ...] */
+export const seatsOf = (st) => [...Array(st.players).keys()];
 
 function clone(st) {
   return {
@@ -41,7 +52,7 @@ function clone(st) {
 }
 
 function nextHand(st, dealerContinues, honbaUp) {
-  st.riichi = [false, false, false, false];
+  st.riichi = Array(st.players).fill(false);
   st.hand += 1;
   if (dealerContinues) {
     st.honba += 1;
@@ -49,13 +60,13 @@ function nextHand(st, dealerContinues, honbaUp) {
   }
   st.honba = honbaUp ? st.honba + 1 : 0;
   st.handInRound += 1;
-  if (st.handInRound > 3) {
+  if (st.handInRound >= st.players) {
     st.handInRound = 0;
     st.roundWind += 1;
     const lastWind = st.rules.length === "tonpu" ? 0 : 1;
     if (st.roundWind > lastWind) {
       st.roundWind = lastWind;
-      st.handInRound = 3;
+      st.handInRound = st.players - 1;
       end(st, "complete");
     }
   }
@@ -64,17 +75,16 @@ function nextHand(st, dealerContinues, honbaUp) {
 function end(st, reason) {
   st.ended = true;
   st.endReason = reason;
-  st.riichi = [false, false, false, false];
+  st.riichi = Array(st.players).fill(false);
 }
 
 function checkTobi(st) {
   if (st.rules.tobi && st.scores.some((s) => s < 0)) end(st, "tobi");
 }
 
-const seatOk = (s) => Number.isInteger(s) && s >= 0 && s < 4;
-
 /** 1つの出来事を当てはめる。無効なら { error } を返す。 */
 function apply(st, ev) {
+  const seatOk = (s) => Number.isInteger(s) && s >= 0 && s < st.players;
   if (ev.type === "end") {
     if (st.ended) return { error: "すでに終局しています" };
     const n = clone(st);
@@ -116,9 +126,9 @@ function apply(st, ev) {
     if (kind === "ron" && (!seatOk(loser) || loser === winner)) return { error: "放銃者が不正です" };
     if (!isValidHand({ han, fu, kind, yakuman })) return { error: "ありえない飜・符です" };
     const dealer = dealerOf(st);
-    const delta = settleWin({ winner, loser, kind, han, fu, yakuman, dealerSeat: dealer, honba: st.honba, kyotaku: st.kyotaku });
+    const delta = settleWin({ winner, loser, kind, han, fu, yakuman, dealerSeat: dealer, honba: st.honba, kyotaku: st.kyotaku, players: st.players });
     const n = clone(st);
-    for (let s = 0; s < 4; s++) n.scores[s] += delta[s];
+    for (let s = 0; s < st.players; s++) n.scores[s] += delta[s];
     const v = handValue({ han, fu, yakuman, kind, dealer: winner === dealer });
     const label =
       `${st.names[winner]} ${kind === "ron" ? `ロン（${st.names[loser]}から）` : "ツモ"} ` +
@@ -133,13 +143,13 @@ function apply(st, ev) {
   if (ev.type === "draw") {
     const n = clone(st);
     if (ev.kind === "abort") {
-      n.results.push({ hand: st.hand, round: roundLabel(st), honba: st.honba, label: "途中流局", delta: [0, 0, 0, 0] });
+      n.results.push({ hand: st.hand, round: roundLabel(st), honba: st.honba, label: "途中流局", delta: Array(st.players).fill(0) });
       nextHand(n, true, true);
       return { state: n, label: "途中流局" };
     }
     const tenpai = [...new Set((ev.tenpai || []).filter(seatOk))];
-    const delta = settleDraw(tenpai);
-    for (let s = 0; s < 4; s++) n.scores[s] += delta[s];
+    const delta = settleDraw(tenpai, st.players);
+    for (let s = 0; s < st.players; s++) n.scores[s] += delta[s];
     const label = tenpai.length
       ? `流局（テンパイ: ${tenpai.map((s) => st.names[s]).join("・")}）`
       : "流局（全員ノーテン）";
@@ -196,7 +206,7 @@ export function replay(events) {
 
 /** 順位（同点は起家に近い席が上）。終局後は残った供託をトップに加える。 */
 export function ranking(st) {
-  const order = [0, 1, 2, 3].sort((a, b) => st.scores[b] - st.scores[a] || a - b);
+  const order = seatsOf(st).sort((a, b) => st.scores[b] - st.scores[a] || a - b);
   const final = [...st.scores];
   if (st.ended && st.kyotaku > 0) final[order[0]] += st.kyotaku * 1000;
   return order.map((seat, i) => ({ seat, rank: i + 1, score: final[seat], name: st.names[seat] }));
