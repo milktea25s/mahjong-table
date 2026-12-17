@@ -1,0 +1,15 @@
+{
+  "rules": {
+    "rooms": {
+      "$room": {
+        ".read": "$room.matches(/^[A-Z2-9]{6}$/)",
+        "events": {
+          "$ev": {
+            ".write": "$room.matches(/^[A-Z2-9]{6}$/) && !data.exists() && newData.exists()",
+            ".validate": "newData.hasChildren(['type', 'by', 'at']) && newData.child('type').isString() && newData.child('type').val().length < 20 && newData.child('at').val() <= now + 60000"
+          }
+        }
+      }
+    }
+  }
+}
